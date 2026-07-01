@@ -1,0 +1,28 @@
+{
+	"name": "@sozialhelden/payload-migrate-tool",
+	"version": "0.1.0",
+	"description": "Non-interactive, chunked Payload/Drizzle migration generator — diff as data, generate migrations in selectable chunks via CLI args.",
+	"type": "module",
+	"bin": {
+		"payload-migrate-tool": "dist/cli.js"
+	},
+	"scripts": {
+		"build": "tsc -p tsconfig.json"
+	},
+	"peerDependencies": {
+		"drizzle-kit": "^0.31.0",
+		"drizzle-orm": "^0.45.0"
+	},
+	"peerDependenciesMeta": {
+		"drizzle-kit": {
+			"optional": false
+		},
+		"drizzle-orm": {
+			"optional": false
+		}
+	},
+	"engines": {
+		"node": ">=20"
+	},
+	"license": "MIT"
+}
