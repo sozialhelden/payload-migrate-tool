@@ -58,19 +58,33 @@ into three kinds:
 
 ## Setup
 
-The tool lives in-repo at [`migrate-tool/`](.) and runs via `tsx`. Requirements in the consuming app:
+The tool is a **private pnpm package** (`@sozialhelden/payload-migrate-tool`, `"private": true`) that
+lives in-repo at [`migrate-tool/`](.). It is embedded in the consuming app as a local dependency and
+exposes the `payload-migrate-tool` **bin**.
 
-- `drizzle-kit` and `drizzle-orm` resolvable (peer deps — wheelmap pins `drizzle-kit@0.31.7`).
+The `bin` is a tiny shim ([`bin.js`](bin.js)) that boots the CLI under **tsx** — required because the
+tool dynamically imports the consuming app's generated schema (a `.ts` module, e.g.
+`src/payload-generated-schema.ts`) at runtime, which plain `node` cannot load. There is no build
+step; the package runs from source.
+
+Requirements in the consuming app:
+
+- `drizzle-kit` and `tsx` resolvable — required peer deps (wheelmap pins `drizzle-kit@0.31.7`, `tsx@4.21.0`).
 - A generated schema module (`pnpm generate:types` / Payload's drizzle codegen).
-- The wired-up script in the app's `package.json`:
+- The package wired in via the `link:` protocol so the bin resolves:
 
 ```jsonc
+"devDependencies": {
+  "@sozialhelden/payload-migrate-tool": "link:./migrate-tool"
+},
 "scripts": {
-  "migrate:tool": "cross-env NODE_OPTIONS=--no-deprecation tsx migrate-tool/src/cli.ts"
+  "migrate:tool": "cross-env NODE_OPTIONS=--no-deprecation payload-migrate-tool",
+  "migrate:tool:typecheck": "pnpm exec tsc -p migrate-tool/tsconfig.json --noEmit"
 }
 ```
 
-Run it as `pnpm migrate:tool <command>`. Run with no command (or `--help` / `help`) for usage.
+Run as `pnpm migrate:tool <command>` (the bin resolves through the `link:` dependency). No command
+(or `--help` / `help`) prints usage.
 
 ---
 
