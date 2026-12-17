@@ -1,6 +1,6 @@
 {
 	"name": "@sozialhelden/payload-migrate-tool",
-	"version": "0.1.0",
+	"version": "0.2.0-next.0",
 	"description": "Non-interactive, chunked Payload/Drizzle migration generator \u2014 diff as data, generate migrations in selectable chunks via CLI args.",
 	"type": "module",
 	"bin": {
