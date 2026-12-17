@@ -15,7 +15,7 @@ or kind) — so it works in CI, in agentic contexts, and when a project's snapsh
   treated as a possible rename and asks "created or renamed?" — the process hangs with no TTY.
   There is no `--yes` / `--non-interactive` flag (feature request: `payloadcms/payload#14941`).
 - **Those prompts live in drizzle-kit internals**, not Payload, so you can't flag your way past them.
-- **On older Node it crashes outright** with an `ENOENT node:crypto` error (see the transit journal).
+- **On older Node it crashes outright** with an `ENOENT node:crypto` error.
 - **Stale snapshots produce enormous, wrong diffs.** If the committed snapshot predates config
   changes (e.g. localization, or a schema that was maintained via `db push`), `migrate:create`
   proposes to rename half the schema.
@@ -58,35 +58,9 @@ into three kinds:
 
 ## Setup
 
-The tool is a **private pnpm package** (`@sozialhelden/payload-migrate-tool`, `"private": true`) that
-lives in-repo at [`migrate-tool/`](.). It is embedded in the consuming app as a local dependency and
-exposes the `payload-migrate-tool` **bin**.
+Install `@sozialhelden/payload-migrate-tool` alongside `drizzle-kit` and `tsx` as development dependencies. The release includes the compiled CLI. Its loader imports your generated TypeScript schema from `src/payload-generated-schema.ts` by default.
 
-The `bin` is a tiny shim ([`bin.js`](bin.js)) that boots the CLI under **tsx** — required because the
-tool dynamically imports the consuming app's generated schema (a `.ts` module, e.g.
-`src/payload-generated-schema.ts`) at runtime, which plain `node` cannot load. There is no build
-step; the package runs from source.
-
-Requirements in the consuming app:
-
-- `drizzle-kit` and `tsx` resolvable — required peer deps (wheelmap pins `drizzle-kit@0.31.7`, `tsx@4.21.0`).
-- A generated schema module (`pnpm generate:types` / Payload's drizzle codegen).
-- The package wired in via the `link:` protocol so the bin resolves:
-
-```jsonc
-"devDependencies": {
-  "@sozialhelden/payload-migrate-tool": "link:./migrate-tool"
-},
-"scripts": {
-  "migrate:tool": "cross-env NODE_OPTIONS=--no-deprecation payload-migrate-tool",
-  "migrate:tool:typecheck": "pnpm exec tsc -p migrate-tool/tsconfig.json --noEmit"
-}
-```
-
-Run as `pnpm migrate:tool <command>` (the bin resolves through the `link:` dependency). No command
-(or `--help` / `help`) prints usage.
-
----
+Run `pnpm exec payload-migrate-tool --help` from your app. For the shorter commands below, add `"migrate:tool": "payload-migrate-tool"` to your package scripts.
 
 ## Commands
 
@@ -117,41 +91,8 @@ pnpm migrate:tool doctor --journals-root ~/other/repo  # scan a different tree
 
 ```text
 payload-migrate-tool doctor
-  migrations dir: ~/code/sozialhelden/apps/wheelmap/src/migrations
-  schema module:  ~/code/sozialhelden/apps/wheelmap/src/payload-generated-schema
-
-─── 1. Snapshot ↔ migration-chain ↔ code drift ─────────────────
-════════════════════════════════════════════════════════════════════
-⚠  SNAPSHOT DESYNC DETECTED — the snapshot does not match the migration chain.
-   snapshot file: 20260506_162956_add_dimension_combinations.json
-════════════════════════════════════════════════════════════════════
-
-  ✗ CRITICAL (orphan migration) — migrations CREATE these, but NEITHER the snapshot NOR
-    the live code has them. A migration builds a table/enum the code has dropped or renamed.
-  tables (1):
-    • scoring_global_config
-
-  • 69 table(s) / 34 enum(s) are in the snapshot but created by NO
-    migration (push-created / baselined). Expected for a push-synced project — informational.
-════════════════════════════════════════════════════════════════════
-
-─── 2. Migration index integrity ───────────────────────────────
-  ✓ all 5 migration files are registered in index.ts.
-
-─── 3. Snapshot files ──────────────────────────────────────────
-  1 snapshot file(s); latest: 20260506_162956_add_dimension_combinations.json
-
-─── 4. Migration notes in journals ─────────────────────────────
-  scanning markdown in journal/ dirs under ~/code/sozialhelden for /migrat*/i …
-  7 journal dir(s), 81 markdown file(s), 139 matching line(s).
-
-  ~/code/sozialhelden/apps/transit/journal/days/2026/06/2026-06-30.md  (10)
-    L25: `payload migrate:create` crashes with an ENOENT `node:crypto` error.
-    L69: (`DRIZZLE_PUSH`), 186 statements of FK/index drift vs config — `migrate:create`
-    …
-
-─── summary ──────────────────────────────────────────────────────
-  ✗ 1 structural issue(s) found — see sections above.
+  migrations dir: ./src/migrations
+  schema module: ./src/payload-generated-schema
 ```
 
 ### `propose` — what could be migrated (summary, no SQL)
@@ -288,18 +229,3 @@ pnpm migrate:tool doctor                        # orphans remain → reconcile t
   whole file would cancel every `CREATE` against its mirrored `down()` `DROP`.
 - **Public API only.** No dependency on unexported drizzle-kit internals — just `generateDrizzleJson`
   and `generateMigration`, so it tracks the app's pinned drizzle-kit exactly.
-
-## Layout
-
-```
-migrate-tool/src/
-  cli.ts              parseArgs entry → command dispatch (+ self-documenting usage)
-  config.ts           resolve app paths from CWD/flags
-  schema-source.ts    load the app's generated schema; build the current snapshot
-  snapshot.ts         read/merge/write drizzle snapshot JSON
-  migration-scan.ts   scan migration up() SQL → net created tables/enums
-  snapshot-drift.ts   classify snapshot ↔ migration ↔ code drift (stale/orphan/push-created)
-  journal-scan.ts     grep SozialHelden journals for migration notes
-  changes.ts diff.ts filter.ts emit.ts   key-diff, pruned diff + FK closure, kind filter, file writer
-  commands/           doctor · propose · generate · create-snapshot · refresh-snapshot
-```
