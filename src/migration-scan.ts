@@ -16,17 +16,28 @@ export interface MigrationProduced {
 	enums: Set<string>;
 	/** Migration files scanned, in chain order. */
 	files: string[];
+	/**
+	 * Migration files with CREATE/DROP statements whose entity name is computed at runtime, such as
+	 * `CREATE TYPE ${enumName(…)}`. The scan can't know what those statements create.
+	 */
+	unresolved: string[];
 }
 
-const CREATE_TABLE = /CREATE TABLE (?:IF NOT EXISTS\s+)?"?[\w".]+"?/gi;
-const DROP_TABLE = /DROP TABLE (?:IF EXISTS\s+)?"?[\w".]+"?/gi;
-const CREATE_TYPE = /CREATE TYPE "?[\w".]+"?/gi;
-const DROP_TYPE = /DROP TYPE (?:IF EXISTS\s+)?"?[\w".]+"?/gi;
+/**
+ * One CREATE/DROP TABLE/TYPE statement. The identifier may mix quoted or bare SQL names, dots and
+ * template interpolations like `${schema}`, which can contain spaces, commas and parentheses.
+ */
+const STATEMENT =
+	/\b(CREATE|DROP)\s+(TABLE|TYPE)\s+(?:IF\s+(?:NOT\s+)?EXISTS\s+)?((?:\$\{[^}]*\}|[\w".])+)/gi;
 
-/** Pull the (bare) entity name out of a matched `CREATE/DROP TABLE|TYPE <name>` fragment. */
-function lastIdent(fragment: string): string {
-	const ident = fragment.trim().split(/\s+/).pop() ?? fragment;
-	return bareName(ident.replace(/"/g, ""));
+/**
+ * The bare entity name of a matched identifier, or undefined when the name itself is computed at
+ * runtime. A runtime schema with a literal name, like `${schema}."pages"`, resolves to `pages`.
+ */
+function resolveName(ident: string): string | undefined {
+	const name = bareName(ident).replace(/"/g, "");
+	if (name === "" || name.includes("${")) return undefined;
+	return name;
 }
 
 /**
@@ -46,8 +57,8 @@ function upBody(source: string): string {
 
 /**
  * Scan every migration `.ts` file in `migrationsDir` (timestamp-sorted, matching the index.ts chain
- * order) and accumulate the net created tables/enums from each migration's `up()`. A later up()
- * DROP removes an earlier CREATE.
+ * order) and accumulate the net created tables/enums from each migration's `up()`, statement by
+ * statement in source order. A later DROP removes an earlier CREATE.
  */
 export function scanMigrations(migrationsDir: string): MigrationProduced {
 	const files = fs
@@ -56,12 +67,21 @@ export function scanMigrations(migrationsDir: string): MigrationProduced {
 		.sort();
 	const tables = new Set<string>();
 	const enums = new Set<string>();
+	const unresolved: string[] = [];
 	for (const file of files) {
 		const sql = upBody(fs.readFileSync(path.join(migrationsDir, file), "utf8"));
-		for (const m of sql.match(CREATE_TABLE) ?? []) tables.add(lastIdent(m));
-		for (const m of sql.match(DROP_TABLE) ?? []) tables.delete(lastIdent(m));
-		for (const m of sql.match(CREATE_TYPE) ?? []) enums.add(lastIdent(m));
-		for (const m of sql.match(DROP_TYPE) ?? []) enums.delete(lastIdent(m));
+		let fileUnresolved = false;
+		for (const [, verb, kind, ident] of sql.matchAll(STATEMENT)) {
+			const name = resolveName(ident);
+			if (name === undefined) {
+				fileUnresolved = true;
+				continue;
+			}
+			const set = kind.toUpperCase() === "TABLE" ? tables : enums;
+			if (verb.toUpperCase() === "CREATE") set.add(name);
+			else set.delete(name);
+		}
+		if (fileUnresolved) unresolved.push(file);
 	}
-	return { tables, enums, files };
+	return { tables, enums, files, unresolved };
 }

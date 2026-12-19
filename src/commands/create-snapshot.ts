@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import type { AppConfig } from "../config.js";
+import { type AppConfig, isExternalTable } from "../config.js";
 import { scanMigrations } from "../migration-scan.js";
 import { buildCurrentSnapshot, loadSchemaExports } from "../schema-source.js";
 import {
@@ -64,6 +64,7 @@ export async function createSnapshot(
 			latest.file,
 			produced,
 			current,
+			(t) => isExternalTable(cfg, t),
 		);
 		console.log(`  previous snapshot:     ${latest.file}\n`);
 		const rendered = renderDrift(report);
@@ -86,7 +87,12 @@ export async function createSnapshot(
 		);
 		const hiddenIfBaselined = Object.keys(current.tables ?? {})
 			.map((k) => k.split(".").pop() ?? k)
-			.filter((t) => !produced.tables.has(t) && !snapBare.has(t))
+			.filter(
+				(t) =>
+					!produced.tables.has(t) &&
+					!snapBare.has(t) &&
+					!isExternalTable(cfg, t),
+			)
 			.sort();
 		if (hiddenIfBaselined.length) {
 			console.log(

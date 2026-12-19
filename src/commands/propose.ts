@@ -1,5 +1,5 @@
 import type { Kind } from "../changes.js";
-import type { AppConfig } from "../config.js";
+import { type AppConfig, isExternalTable } from "../config.js";
 import { computeProposed } from "../diff.js";
 import { filterSummaryByKind, filterSummaryByName } from "../filter.js";
 import { scanMigrations } from "../migration-scan.js";
@@ -35,6 +35,7 @@ export async function propose(
 		latest.file,
 		produced,
 		current as never,
+		(t) => isExternalTable(cfg, t),
 	);
 	for (const line of renderDrift(drift)) console.log(line);
 	if (renderDrift(drift).length) console.log("");
@@ -42,6 +43,9 @@ export async function propose(
 	let changes = computeProposed(latest.snapshot as never, current as never);
 	changes = filterSummaryByKind(changes, opts.kind);
 	changes = filterSummaryByName(changes, opts.include, opts.exclude);
+	changes = changes.filter(
+		(c) => c.kind !== "table" || !isExternalTable(cfg, c.name),
+	);
 
 	const news = changes.filter((c) => c.status === "new");
 	const removed = changes.filter((c) => c.status === "removed");

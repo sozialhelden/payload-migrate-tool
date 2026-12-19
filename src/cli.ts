@@ -44,6 +44,9 @@ Common flags:
   --migrations-dir <path>   default: ./src/migrations
   --schema-module <path>    default: ./src/payload-generated-schema
   --schema <name>           schema filter (e.g. wheelmap)
+  --external <re>           table managed outside Payload; leave it out of drift checks and
+                            propose (repeatable, adds to "payload-migrate-tool.externalTables"
+                            in package.json)
 
 Commands compute the diff non-interactively (no TTY). \`generate\` builds a PRUNED additive
 diff (prev snapshot + only the selected tables) so drizzle-kit never prompts. Use \`refresh-snapshot --probe-db\`
@@ -67,6 +70,7 @@ const { positionals, values } = parseArgs({
 		"migrations-dir": { type: "string" },
 		"schema-module": { type: "string" },
 		schema: { type: "string" },
+		external: { type: "string", multiple: true, default: [] },
 		help: { type: "boolean", short: "h", default: false },
 	},
 });
@@ -79,6 +83,7 @@ const cfg = resolveConfig({
 	migrationsDir: values["migrations-dir"],
 	schemaModule: values["schema-module"],
 	schemaName: values.schema,
+	externalTables: (values.external as string[]).map((s) => new RegExp(s)),
 });
 
 const kinds = (values.kind as Kind[]).filter((k) => KINDS.includes(k));

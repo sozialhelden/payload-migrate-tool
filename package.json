@@ -1,6 +1,6 @@
 {
 	"name": "@sozialhelden/payload-migrate-tool",
-	"version": "0.2.0",
+	"version": "0.3.0",
 	"description": "Write Payload CMS and Drizzle migrations without interactive prompts, in chunks you choose, and check your migrations' health.",
 	"keywords": [
 		"payload",

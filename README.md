@@ -64,6 +64,20 @@ payload-migrate-tool diff-statements  --table <re>...
 
 Every command also accepts `--migrations-dir <path>` (default `./src/migrations`), `--schema-module <path>` (default `./src/payload-generated-schema`) and `--schema <name>` to filter by database schema, for example `wheelmap`.
 
+### Tables managed outside Payload
+
+Some apps create tables with their own SQL, for caches, queues or materialized results, and keep them out of Payload's schema on purpose. The migration chain creates those tables, but the code and the snapshot don't have them, so the drift check would report each one as an orphan migration. List them in your app's `package.json` and the drift checks and `propose` leave them out:
+
+```jsonc
+"payload-migrate-tool": {
+  "externalTables": ["^cache_", "^score_refresh_queue$"]
+}
+```
+
+Each entry is a regular expression matched against the bare table name, without the schema. For a one-off run, `--external <re>` adds a pattern on the command line, and you can repeat it. `doctor` tells you how many tables it left out, so a pattern that matches too much doesn't go unnoticed.
+
+The drift check reads table and enum names straight from the migration SQL. A name built at runtime, such as `CREATE TYPE ${enumName(prefix, field)}`, can't be read that way, so `doctor` lists the migrations that contain such statements instead of guessing. A runtime schema with a literal name, like `${schema}."pages"`, works fine.
+
 ### `doctor` checks the health of your migrations
 
 `doctor` runs the drift analysis, checks that every migration file is registered in `index.ts` and lists the snapshots. It also searches all `journal/` directories under the project for Markdown lines that mention migrations, so earlier decisions and known problems show up in the same place.

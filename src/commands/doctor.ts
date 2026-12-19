@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { AppConfig } from "../config.js";
+import { type AppConfig, isExternalTable } from "../config.js";
 import {
 	type JournalMatch,
 	scanJournalsForMigrations,
@@ -9,7 +9,11 @@ import {
 import { scanMigrations } from "../migration-scan.js";
 import { buildCurrentSnapshot, loadSchemaExports } from "../schema-source.js";
 import { type DrizzleSnapshot, readLatestSnapshot } from "../snapshot.js";
-import { analyzeDrift, renderDrift } from "../snapshot-drift.js";
+import {
+	analyzeDrift,
+	renderDrift,
+	renderDriftNotes,
+} from "../snapshot-drift.js";
 
 export interface DoctorOptions {
 	/** Root to scan for journal markdown (default: the current project root). */
@@ -46,15 +50,20 @@ async function checkDrift(cfg: AppConfig): Promise<number> {
 		cfg,
 	) as unknown as DrizzleSnapshot;
 	const produced = scanMigrations(cfg.migrationsDir);
-	const report = analyzeDrift(latest.snapshot, latest.file, produced, current);
+	const report = analyzeDrift(
+		latest.snapshot,
+		latest.file,
+		produced,
+		current,
+		(t) => isExternalTable(cfg, t),
+	);
 	const rendered = renderDrift(report);
-	if (rendered.length === 0) {
+	if (rendered.length === 0)
 		console.log(
 			"  ✓ snapshot is consistent with the migration chain and the code.",
 		);
-		return 0;
-	}
 	for (const line of rendered) console.log(line);
+	for (const line of renderDriftNotes(report)) console.log(line);
 	return (
 		report.staleInSnapshot.tables.length +
 		report.staleInSnapshot.enums.length +

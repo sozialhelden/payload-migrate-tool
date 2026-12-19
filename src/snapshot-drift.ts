@@ -34,6 +34,10 @@ export interface DriftReport {
 	orphanedInMigrations: Entities;
 	/** Snapshot has these, but no migration creates them — push-created / hand-added / baselined. */
 	snapshotAheadOfMigrations: Entities;
+	/** Tables matched by `externalTables`, which the checks above leave out. */
+	externalTables: string[];
+	/** Migration files with CREATE/DROP statements whose names are computed at runtime. */
+	unresolvedFiles: string[];
 	/** True when the snapshot disagrees with the migration chain in either critical way. */
 	isDesynced: boolean;
 }
@@ -53,16 +57,26 @@ export function analyzeDrift(
 	snapshotFile: string,
 	produced: MigrationProduced,
 	current: DrizzleSnapshot,
+	isExternal: (table: string) => boolean = () => false,
 ): DriftReport {
-	const snapTables = new Set(Object.keys(snapshot.tables ?? {}).map(bareName));
+	const allSnapTables = Object.keys(snapshot.tables ?? {}).map(bareName);
+	const allCodeTables = Object.keys(current.tables ?? {}).map(bareName);
+	const externalTables = [
+		...new Set([...allSnapTables, ...allCodeTables, ...produced.tables]),
+	]
+		.filter(isExternal)
+		.sort();
+	const managed = (t: string) => !isExternal(t);
+	const producedTables = new Set([...produced.tables].filter(managed));
+	const snapTables = new Set(allSnapTables.filter(managed));
 	const snapEnums = new Set(Object.keys(snapshot.enums ?? {}).map(bareName));
-	const codeTables = new Set(Object.keys(current.tables ?? {}).map(bareName));
+	const codeTables = new Set(allCodeTables.filter(managed));
 	const codeEnums = new Set(Object.keys(current.enums ?? {}).map(bareName));
 
 	// Migration-created entities the snapshot lacks, split by whether the live code still has them:
 	//   • still in code  → stale snapshot (rebuild fixes it)
 	//   • gone from code → orphan migration (rebuild can't fix; migration/code must be reconciled)
-	const missingTables = sortedDiff(snapTables, produced.tables);
+	const missingTables = sortedDiff(snapTables, producedTables);
 	const missingEnums = sortedDiff(snapEnums, produced.enums);
 	const staleInSnapshot = {
 		tables: missingTables.filter((t) => codeTables.has(t)),
@@ -73,7 +87,7 @@ export function analyzeDrift(
 		enums: missingEnums.filter((e) => !codeEnums.has(e)),
 	};
 	const snapshotAheadOfMigrations = {
-		tables: sortedDiff(produced.tables, snapTables),
+		tables: sortedDiff(producedTables, snapTables),
 		enums: sortedDiff(produced.enums, snapEnums),
 	};
 	const isDesynced =
@@ -89,6 +103,8 @@ export function analyzeDrift(
 		staleInSnapshot,
 		orphanedInMigrations,
 		snapshotAheadOfMigrations,
+		externalTables,
+		unresolvedFiles: produced.unresolved,
 		isDesynced,
 	};
 }
@@ -99,6 +115,26 @@ function listBlock(label: string, names: string[], cap = 40): string[] {
 	for (const n of names.slice(0, cap)) lines.push(`    • ${n}`);
 	if (names.length > cap) lines.push(`    … and ${names.length - cap} more`);
 	return lines;
+}
+
+/**
+ * Informational lines about what the drift checks left out: tables managed outside Payload, and
+ * migrations whose statements name their tables or enums at runtime.
+ */
+export function renderDriftNotes(report: DriftReport): string[] {
+	const out: string[] = [];
+	if (report.externalTables.length)
+		out.push(
+			`  • ${report.externalTables.length} table(s) match \`externalTables\` and are left out of these checks.`,
+		);
+	if (report.unresolvedFiles.length) {
+		out.push(
+			`  • ${report.unresolvedFiles.length} migration(s) create or drop tables or enums under names computed at runtime,`,
+			"    which this check can't follow:",
+		);
+		for (const f of report.unresolvedFiles) out.push(`      ${f}`);
+	}
+	return out;
 }
 
 /**

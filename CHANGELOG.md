@@ -1,5 +1,12 @@
 # @sozialhelden/payload-migrate-tool
 
+## 0.3.0
+
+### Minor Changes
+
+- Tables an app manages with its own SQL can be listed under `payload-migrate-tool.externalTables` in its `package.json`, or passed with `--external <re>`. The drift checks and `propose` leave them out, and `doctor` says how many it skipped.
+- The migration scan follows CREATE and DROP statements in source order and reads names behind a runtime schema, like `${schema}."pages"`. Statements whose name is computed at runtime are listed by `doctor` instead of showing up as blank entries.
+
 ## 0.2.0
 
 ### Minor Changes
