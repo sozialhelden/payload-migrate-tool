@@ -1,7 +1,24 @@
 {
 	"name": "@sozialhelden/payload-migrate-tool",
-	"version": "0.2.0-next.0",
-	"description": "Non-interactive, chunked Payload/Drizzle migration generator \u2014 diff as data, generate migrations in selectable chunks via CLI args.",
+	"version": "0.2.0",
+	"description": "Write Payload CMS and Drizzle migrations without interactive prompts, in chunks you choose, and check your migrations' health.",
+	"keywords": [
+		"payload",
+		"payloadcms",
+		"drizzle",
+		"migrations",
+		"postgres",
+		"cli"
+	],
+	"homepage": "https://github.com/sozialhelden/payload-migrate-tool#readme",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/sozialhelden/payload-migrate-tool.git"
+	},
+	"bugs": {
+		"url": "https://github.com/sozialhelden/payload-migrate-tool/issues"
+	},
+	"author": "Sozialhelden e.V. <developers@sozialhelden.de>",
 	"type": "module",
 	"bin": {
 		"payload-migrate-tool": "bin.js"
@@ -30,12 +47,14 @@
 	},
 	"license": "MIT",
 	"publishConfig": {
-		"access": "restricted"
+		"access": "public",
+		"registry": "https://registry.npmjs.org/"
 	},
 	"scripts": {
 		"typecheck": "tsc --noEmit",
 		"test": "vitest run",
-		"build": "tsup src/cli.ts --format esm --clean --external drizzle-kit"
+		"build": "tsup src/cli.ts --format esm --clean --external drizzle-kit",
+		"prepublishOnly": "pnpm typecheck && pnpm test && pnpm build"
 	},
 	"devDependencies": {
 		"drizzle-kit": "0.31.7",

@@ -1,70 +1,59 @@
 # `@sozialhelden/payload-migrate-tool`
 
-Non-interactive, chunked **Payload CMS / Drizzle** migration generator and migrations-health
-`doctor`. It computes the schema diff **as data** (no TTY, no prompts), surfaces snapshot/migration
-drift structurally, and generates self-contained migrations in **selectable chunks** (by table name
-or kind) — so it works in CI, in agentic contexts, and when a project's snapshot has drifted.
-
----
+This tool writes Payload CMS and Drizzle migrations without ever asking you a question, and it comes with a `doctor` command that checks how healthy your migrations are. It works out the schema diff as plain data, so there's no terminal UI and no prompts. It shows you where your snapshot and your migrations have drifted apart, and it generates self-contained migrations in chunks you choose, by table name or by kind. That makes it usable in CI, from coding agents and in projects whose snapshot is out of date.
 
 ## Why this exists
 
-`payload migrate:create` is unusable in non-interactive / CI / agentic contexts:
+`payload migrate:create` doesn't work when nobody is sitting at a terminal:
 
-- **It runs an interactive TUI** (drizzle-kit's `hanji` prompts). Any created+deleted pair is
-  treated as a possible rename and asks "created or renamed?" — the process hangs with no TTY.
-  There is no `--yes` / `--non-interactive` flag (feature request: `payloadcms/payload#14941`).
-- **Those prompts live in drizzle-kit internals**, not Payload, so you can't flag your way past them.
-- **On older Node it crashes outright** with an `ENOENT node:crypto` error.
-- **Stale snapshots produce enormous, wrong diffs.** If the committed snapshot predates config
-  changes (e.g. localization, or a schema that was maintained via `db push`), `migrate:create`
-  proposes to rename half the schema.
+- It runs an interactive prompt from drizzle-kit. Whenever something was created and something else deleted, it asks whether that was a rename, and without a TTY the process just hangs. There's no `--yes` or `--non-interactive` flag (see the feature request `payloadcms/payload#14941`).
+- Those prompts live inside drizzle-kit, not Payload, so no Payload flag gets you past them.
+- On older Node versions it crashes right away with an `ENOENT node:crypto` error.
+- If the committed snapshot is older than your config changes, for example after adding localization or keeping the schema in sync with `db push`, the diff it proposes is huge and wrong. It will want to rename half your schema.
 
-This tool sidesteps all of that. It uses **only drizzle-kit's public API**
-(`generateDrizzleJson` + `generateMigration`) — never unexported internals.
+This tool avoids all of that and only uses drizzle-kit's public API, `generateDrizzleJson` and `generateMigration`. It never touches unexported internals.
 
-### The one decisive trick
+### The trick that makes it work
 
-`generateMigration(prev, cur)` only prompts on **created+deleted ambiguity**. For a **purely
-additive** diff (new items, nothing removed) it returns clean SQL with **no TTY**. So `generate`
-builds a *pruned* snapshot pair — `prev` plus **only the tables you selected** — and diffs that.
-Additive by construction ⇒ no prompts, ever.
+`generateMigration(prev, cur)` only prompts when it can't tell whether something was created and deleted or renamed. For a diff that only adds things and removes nothing, it returns clean SQL without needing a TTY. So `generate` builds a trimmed pair of snapshots, the previous one plus only the tables you picked, and diffs those. Because that diff can only ever add things, there's never a prompt.
 
----
+## Three views of the schema
 
-## The three sources of truth
+Every command compares three views of your schema, and knowing them makes the output much easier to read:
 
-Every command reasons about three views of the schema. Understanding them explains all the output:
+- The migration chain is what `payload migrate` builds on a fresh database. The tool reads it from the `up()` SQL of each `src/migrations/*.ts` file.
+- The snapshot is what the tool diffs against. It's the newest `src/migrations/*.json` file.
+- The live code is what Payload currently defines, read from `src/payload-generated-schema.ts`.
 
-| Source | What it is | Read from |
-| --- | --- | --- |
-| **migration chain** | what `payload migrate` builds on a fresh DB | the `up()` SQL of each `src/migrations/*.ts` |
-| **snapshot** | what this tool diffs against | the newest `src/migrations/*.json` |
-| **live code** | what Payload currently defines | `src/payload-generated-schema.ts` |
+In a healthy repository, the snapshot matches what the migrations produce, and the code equals the snapshot plus whatever changes are still pending. If someone edits a snapshot by hand or keeps the database in sync with `db push`, the three drift apart, and migrating a fresh database then fails with "already exists" or "does not exist" errors. The tool sorts that drift into three kinds:
 
-A healthy repo has **snapshot == migration output**, and **code == snapshot + pending changes**.
-When a snapshot is hand-edited or the DB was kept in sync via `db push`, these desync — and a
-fresh-DB migrate then fails with `"already exists"` / `"does not exist"`. The tool classifies drift
-into three kinds:
-
-- **stale snapshot** — migrations *and* code have it, snapshot doesn't → **rebuild the baseline fixes it**.
-- **orphan migration** — a migration creates it, but **neither** snapshot **nor** code has it → the
-  migration builds a table the code has since dropped/renamed. Rebuilding can't fix this; reconcile
-  the migration SQL or restore the collection.
-- **push-created** — snapshot has it, no migration creates it → expected for a push-synced project;
-  informational only.
-
----
+- A stale snapshot is missing something that both the migrations and the code have. Rebuilding the baseline fixes it.
+- An orphan migration creates something that neither the snapshot nor the code has any more, usually a table that has since been dropped or renamed. Rebuilding can't fix that. You need to adjust the migration SQL or bring the collection back.
+- A push-created entry is in the snapshot, but no migration creates it. That's expected in a project synced with `db push`, so it's only reported for your information.
 
 ## Setup
 
-Install `@sozialhelden/payload-migrate-tool` alongside `drizzle-kit` and `tsx` as development dependencies. The release includes the compiled CLI. Its loader imports your generated TypeScript schema from `src/payload-generated-schema.ts` by default.
+Install the tool together with its peer dependencies `drizzle-kit` and `tsx` as development dependencies of your Payload app:
 
-Run `pnpm exec payload-migrate-tool --help` from your app. For the shorter commands below, add `"migrate:tool": "payload-migrate-tool"` to your package scripts.
+```sh
+pnpm add --save-dev @sozialhelden/payload-migrate-tool drizzle-kit tsx
+```
+
+The package ships a compiled CLI. Its small [`bin.js`](bin.js) registers tsx first, because the tool imports your app's generated schema at runtime, and that's a TypeScript module such as `src/payload-generated-schema.ts`, which plain `node` can't load. So your app also needs a generated schema module, which you get from `pnpm generate:types` or Payload's Drizzle code generation.
+
+Run `pnpm exec payload-migrate-tool --help` from your app's root to see the usage. For the shorter commands below, add a script to your `package.json`:
+
+```jsonc
+"scripts": {
+  "migrate:tool": "payload-migrate-tool"
+}
+```
+
+Then run it as `pnpm migrate:tool <command>`. Without a command, or with `--help` or `help`, it prints its usage.
 
 ## Commands
 
-```
+```text
 payload-migrate-tool doctor           [--journals-root <path>] [--skip-journals]
 payload-migrate-tool propose          [--kind <k>...] [--include <re>] [--exclude <re>]
 payload-migrate-tool generate         --name <n> --table <re>... [--kind <k>...] [--dry-run]
@@ -73,15 +62,11 @@ payload-migrate-tool refresh-snapshot [--probe-db]
 payload-migrate-tool diff-statements  --table <re>...
 ```
 
-Common flags (all commands): `--migrations-dir <path>` (default `./src/migrations`),
-`--schema-module <path>` (default `./src/payload-generated-schema`), `--schema <name>` (schema
-filter, e.g. `wheelmap`).
+Every command also accepts `--migrations-dir <path>` (default `./src/migrations`), `--schema-module <path>` (default `./src/payload-generated-schema`) and `--schema <name>` to filter by database schema, for example `wheelmap`.
 
-### `doctor` — one-shot migrations health check
+### `doctor` checks the health of your migrations
 
-Runs the drift analysis, verifies the `index.ts` ↔ migration-files mapping, lists snapshots, and
-greps **this project's journal** (`<project>/journal/**/*.md`) for `migrat*` so prior migration
-decisions and known issues surface in one place.
+`doctor` runs the drift analysis, checks that every migration file is registered in `index.ts` and lists the snapshots. It also searches all `journal/` directories under the project for Markdown lines that mention migrations, so earlier decisions and known problems show up in the same place.
 
 ```bash
 pnpm migrate:tool doctor
@@ -91,18 +76,49 @@ pnpm migrate:tool doctor --journals-root ~/other/repo  # scan a different tree
 
 ```text
 payload-migrate-tool doctor
-  migrations dir: ./src/migrations
-  schema module: ./src/payload-generated-schema
+  migrations dir: ~/code/wheelmap/src/migrations
+  schema module:  ~/code/wheelmap/src/payload-generated-schema
+
+─── 1. Snapshot ↔ migration-chain ↔ code drift ─────────────────
+════════════════════════════════════════════════════════════════════
+⚠  SNAPSHOT DESYNC DETECTED — the snapshot does not match the migration chain.
+   snapshot file: 20260506_162956_add_dimension_combinations.json
+════════════════════════════════════════════════════════════════════
+
+  ✗ CRITICAL (orphan migration) — migrations CREATE these, but NEITHER the snapshot NOR
+    the live code has them. A migration builds a table/enum the code has dropped or renamed.
+  tables (1):
+    • scoring_global_config
+
+  • 69 table(s) / 34 enum(s) are in the snapshot but created by NO
+    migration (push-created / baselined). Expected for a push-synced project — informational.
+════════════════════════════════════════════════════════════════════
+
+─── 2. Migration index integrity ───────────────────────────────
+  ✓ all 5 migration files are registered in index.ts.
+
+─── 3. Snapshot files ──────────────────────────────────────────
+  1 snapshot file(s); latest: 20260506_162956_add_dimension_combinations.json
+
+─── 4. Migration notes in journals ─────────────────────────────
+  scanning markdown in journal/ dirs under ~/code/wheelmap for /migrat*/i …
+  1 journal dir(s), 12 markdown file(s), 3 matching line(s).
+
+  ~/code/wheelmap/journal/days/2026/06/2026-06-30.md  (3)
+    L25: `payload migrate:create` crashes with an ENOENT `node:crypto` error.
+    …
+
+─── summary ──────────────────────────────────────────────────────
+  ✗ 1 structural issue(s) found — see sections above.
 ```
 
-### `propose` — what could be migrated (summary, no SQL)
+### `propose` summarises what could be migrated
 
-A non-interactive key-diff between the snapshot and the live code, grouped by kind. Prints the drift
-banner first when the snapshot is desynced (so you don't trust the numbers below a broken baseline).
+`propose` compares the snapshot with the live code without any prompts and groups the differences by kind. It doesn't print SQL. If the snapshot is out of sync, it shows the drift warning first, so you know not to trust the numbers that follow.
 
 ```bash
 pnpm migrate:tool propose
-pnpm migrate:tool propose --kind table --include bar_chart   # focus the summary
+pnpm migrate:tool propose --kind table --include bar_chart   # narrow down the summary
 ```
 
 ```text
@@ -117,12 +133,9 @@ NEW ENUMS
   + enum_pages_blocks_bar_chart_color
 ```
 
-### `generate` — write a self-contained migration for selected tables
+### `generate` writes a migration for the tables you pick
 
-Selects snapshot table keys by `--table` **regex**, expands the selection to its **FK-dependency
-closure** (a selected table drags in any parent table it references that isn't already in the
-snapshot), computes the **pruned additive diff**, writes `<timestamp>_<name>.ts` (with `up`/`down`),
-registers it in `index.ts`, and advances the snapshot. Use `--dry-run` to preview.
+`generate` picks snapshot tables whose keys match your `--table` regular expression. It then adds every parent table they reference through a foreign key that isn't in the snapshot yet. From that, it computes the trimmed, add-only diff, writes `<timestamp>_<name>.ts` with `up` and `down`, registers it in `index.ts` and moves the snapshot forward. Add `--dry-run` to see what would happen first.
 
 ```bash
 pnpm migrate:tool generate --name add_bar_chart --table pages_blocks_bar_chart --dry-run
@@ -143,19 +156,14 @@ written:
 Next: apply with  PAYLOAD_DB_PUSH=false pnpm payload migrate
 ```
 
-`--kind enum|table|index|constraint|sequence|schema|view` filters the emitted statements by kind
-(e.g. `--kind table --kind enum` to omit indexes). Dropping kinds can make a migration inapplicable —
-the tool warns when it prunes.
+With `--kind enum|table|index|constraint|sequence|schema|view`, you can limit the statements to certain kinds. `--kind table --kind enum` leaves out indexes, for example. Leaving kinds out can produce a migration that doesn't apply cleanly, and the tool warns you whenever it drops something.
 
-### `create-snapshot` — rebuild the baseline from the live schema
+### `create-snapshot` rebuilds the baseline from the live schema
 
-Fixes a **stale** snapshot. Captures the full current code schema as a fresh baseline, narrating the
-counts, the desync it resolves, and which code tables are created by no migration (folding them in
-assumes the DB already has them via `db push`). Writes a new timestamped snapshot by default;
-`--in-place` overwrites the current latest snapshot file (keeping its filename + chain id).
+`create-snapshot` fixes a stale snapshot by capturing the whole current schema from the code as a fresh baseline. Along the way it tells you the counts, which drift the rebuild resolves and which tables in the code aren't created by any migration. Folding those in assumes your database already has them from `db push`. By default it writes a new snapshot with a timestamp. `--in-place` overwrites the latest snapshot file instead and keeps its file name and chain ID.
 
 ```bash
-pnpm migrate:tool create-snapshot --dry-run     # preview, touch nothing
+pnpm migrate:tool create-snapshot --dry-run     # preview, change nothing
 pnpm migrate:tool create-snapshot --in-place    # overwrite the stale baseline
 ```
 
@@ -174,58 +182,68 @@ create-snapshot — rebuild the baseline from the live code schema
   (114 tables / 74 enums, keyed wheelmap.*)
 ```
 
-> **Note:** snapshots are tool-only bookkeeping. `payload migrate` runs `index.ts`, **not** the
-> `.json` — so rebuilding a snapshot has **zero DB/runtime effect** and is fully git-reversible.
+Snapshots are only bookkeeping for this tool. `payload migrate` runs `index.ts` and never reads the `.json` files, so rebuilding a snapshot doesn't change your database or your running app, and you can always undo it with Git.
 
-### `refresh-snapshot` — fold "DB already has it" tables into the snapshot
+### `refresh-snapshot` adds tables the database already has
 
-For the localization/push case: aligns the snapshot for tables the DB already has (so they stop
-showing as pending), while **keeping** genuinely-missing tables as a real diff. `--probe-db` uses
-`DATABASE_URL` to split the two; without a reachable DB it refuses to guess.
+This one is for projects that used localization or `db push`. It updates the snapshot for tables that already exist in the database, so they stop showing up as pending, and keeps the tables that are really missing as a proper diff. `--probe-db` uses `DATABASE_URL` to tell the two apart. If it can't reach a database, it refuses to guess.
 
 ```bash
 DATABASE_URL=postgres://… pnpm migrate:tool refresh-snapshot --probe-db
 ```
 
-### `diff-statements` — debug
+### `diff-statements` helps with debugging
 
-Dumps the raw `up` SQL for the selected tables (no files written).
+`diff-statements` prints the raw `up` SQL for the tables you pick and doesn't write any files.
 
 ```bash
 pnpm migrate:tool diff-statements --table pages_blocks_bar_chart
 ```
 
----
-
 ## Typical workflows
 
-**New block/collection → one migration**
+When you've added a new block or collection, you usually want one migration for it:
 
 ```bash
 pnpm generate:types                                             # regenerate the schema module
 pnpm migrate:tool propose                                       # confirm what's new
 pnpm migrate:tool generate --name add_x --table x --dry-run     # preview
 pnpm migrate:tool generate --name add_x --table x               # write it
-PAYLOAD_DB_PUSH=false pnpm payload migrate                      # apply to a disposable DB
+PAYLOAD_DB_PUSH=false pnpm payload migrate                      # apply it to a throwaway database
 ```
 
-**Inherited a project whose snapshot has drifted**
+When you've inherited a project whose snapshot has drifted, start with a diagnosis:
 
 ```bash
-pnpm migrate:tool doctor                       # see stale vs orphan vs push-created
-pnpm migrate:tool create-snapshot --in-place   # rebuild the baseline (fixes "stale")
-pnpm migrate:tool doctor                        # orphans remain → reconcile the migration
+pnpm migrate:tool doctor                       # tell stale, orphan and push-created apart
+pnpm migrate:tool create-snapshot --in-place   # rebuild the baseline, which fixes "stale"
+pnpm migrate:tool doctor                       # any orphans left need a fix in the migration
 ```
 
----
+## Design notes and limitations
 
-## Design notes & limitations
+- Diffs compare table and enum names without their `<schema>.` prefix, so an old `public.*` snapshot and a `wheelmap.*` schema in the code aren't treated as completely different.
+- `generate` only adds things: new tables, enums, indexes and foreign keys. Renames and destructive changes would bring the rename prompt back, so they're out of scope for now and need to be written by hand.
+- The migration scanner only reads the `up()` body of each migration. If it read the whole file, every `CREATE` would cancel out against the matching `DROP` in `down()`.
+- The tool depends only on drizzle-kit's public `generateDrizzleJson` and `generateMigration`, so it always behaves like the drizzle-kit version your app pins.
 
-- **Bare-name normalization.** Diffs compare table/enum names with the `<schema>.` prefix stripped,
-  so a legacy `public.*` snapshot and a `wheelmap.*` code schema aren't seen as entirely different.
-- **Additive only.** `generate` handles new tables/enums/indexes/FKs. Renames and destructive
-  changes are out of scope for v1 (they'd reintroduce the rename prompt) — handle those by hand.
-- **`up()`-only scan.** The migration scanner reads each migration's `up()` body only; scanning the
-  whole file would cancel every `CREATE` against its mirrored `down()` `DROP`.
-- **Public API only.** No dependency on unexported drizzle-kit internals — just `generateDrizzleJson`
-  and `generateMigration`, so it tracks the app's pinned drizzle-kit exactly.
+## Development
+
+You need Node.js 20 or newer and pnpm. Install the dependencies with `pnpm install`, then run `pnpm typecheck`, `pnpm test` and `pnpm build`. The source is organised like this:
+
+```text
+src/
+  cli.ts              parseArgs entry → command dispatch (+ self-documenting usage)
+  config.ts           resolve app paths from CWD/flags
+  schema-source.ts    load the app's generated schema; build the current snapshot
+  snapshot.ts         read/merge/write drizzle snapshot JSON
+  migration-scan.ts   scan migration up() SQL → net created tables/enums
+  snapshot-drift.ts   classify snapshot ↔ migration ↔ code drift (stale/orphan/push-created)
+  journal-scan.ts     find journal/ dirs and grep their markdown for migration notes
+  changes.ts diff.ts filter.ts emit.ts   key-diff, pruned diff + FK closure, kind filter, file writer
+  commands/           doctor · propose · generate · create-snapshot · refresh-snapshot
+```
+
+## License
+
+MIT, see [LICENSE](LICENSE). Made by [Sozialhelden e.V.](https://sozialhelden.de) for [Wheelmap](https://wheelmap.org).
